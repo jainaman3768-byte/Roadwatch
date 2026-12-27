@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RoadWatch: pothole and road damage detection</title>
+<meta name="description" content="A road damage reporting and management web app. Upload a road photo to detect potholes and cracks with AI, then rank and track repairs on a department dashboard.">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eceeef;--card:#fff;--ink:#1d2226;--mute:#586269;--line:#ccd2d6;--road:#23282d;--lane:#f2b705;--hi:#b3261e;--mid:#9a5b00;--lo:#2e6b47;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14171a;--card:#1f2428;--ink:#eef1f3;--mute:#a4adb4;--line:#363d43;--hi:#ff8a80;--mid:#f2b705;--lo:#7fd1a0}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14171a;--card:#1f2428;--ink:#eef1f3;--mute:#a4adb4;--line:#363d43;--hi:#ff8a80;--mid:#f2b705;--lo:#7fd1a0}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif}
+header{background:var(--road);color:#fff;padding:18px 16px 0}
+h1{margin:0;font-size:1.7rem;font-weight:800}header p{margin:2px 0 12px;color:#c9d0d5}
+nav{display:flex;gap:4px}nav button{background:none;color:#fff;border:0;border-radius:6px 6px 0 0;padding:10px 16px}
+nav button[aria-selected="true"]{background:var(--lane);color:#1d2226}
+.lane{height:6px;background:repeating-linear-gradient(90deg,var(--lane) 0 34px,var(--road) 34px 56px)}
+main{max-width:760px;margin:auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
+label{display:block;font-weight:600;margin-top:10px}
+input,select,textarea,button{font:inherit}
+input,select,textarea{width:100%;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{cursor:pointer;font-weight:600;padding:9px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.go{background:var(--lane);border-color:var(--lane);color:#1d2226;margin-top:12px}
+img{max-width:100%;max-height:260px;border-radius:6px;display:block;margin-top:8px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}.stats div{background:var(--card);border-radius:8px;padding:10px;border-bottom:4px solid var(--lane)}.stats b{display:block;font-size:1.6rem}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:140px}
+.High{color:var(--hi)}.Medium{color:var(--mid)}.Low{color:var(--lo)}
+.mute{color:var(--mute);font-size:.9rem}h3{margin:0}
+</style>
+</head>
+<body>
+<header><h1>RoadWatch</h1><p>Detect road damage and fix the worst first.</p>
+<nav role="tablist"><button id="t-report" role="tab">Report damage</button><button id="t-dash" role="tab">Department dashboard</button></nav></header>
+<div class="lane"></div>
+<main>
+<section id="report"><div class="card">
+<label for="photo">Road photo</label><input type="file" id="photo" accept="image/*">
+<img id="preview" alt="Selected road photo" hidden>
+<button id="detect" class="go" hidden>Detect damage</button>
+<p id="msg" class="mute" role="status"></p>
+<div class="row"><div><label for="type">Damage type</label><select id="type"><option>Pothole</option><option>Longitudinal crack</option><option>Transverse crack</option><option>Alligator cracking</option><option>Surface wear</option><option>Waterlogging</option></select></div>
+<div><label for="sev">Severity</label><select id="sev"><option>Low</option><option selected>Medium</option><option>High</option></select></div></div>
+<label for="loc">Location (street and landmark)</label><input id="loc" placeholder="Station Road, near the bus stop">
+<button id="gps" type="button" style="margin-top:8px">Add my GPS position</button> <span id="coords" class="mute"></span>
+<label for="road">Road type</label><select id="road"><option value="3">Highway or main road</option><option value="2" selected>City street</option><option value="1">Residential lane</option></select>
+<label for="notes">Notes</label><textarea id="notes" rows="2"></textarea>
+<button id="save" class="go">Submit report</button>
+</div></section>
+<section id="dash" hidden>
+<div class="stats" id="stats"></div>
+<div class="row" style="margin-bottom:12px"><select id="fStatus" aria-label="Filter by status"><option value="">All statuses</option></select><input id="q" placeholder="Search location or damage" aria-label="Search"></div>
+<p class="mute">Sorted by priority. Priority = severity × road importance, plus 1 for every 7 days waiting. Fixed reports go last.</p>
+<div id="list"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), KEY='roadwatch-v1', DAY=864e5;
+const STATUS=['Reported','Assigned','Repairing','Fixed'], DEPTS=['Unassigned','Roads division','Municipal works','Drainage department','Highway authority'];
+const seed=(id,type,sev,loc,road,age,status,dept)=>({id,type,sev,loc,road,time:Date.now()-age*DAY,status,dept,notes:'Sample report'});
+let data=[seed(1,'Pothole','High','Sample: Main Highway, km 4',3,9,'Reported','Unassigned'),seed(2,'Alligator cracking','Medium','Sample: Market Street',2,15,'Assigned','Municipal works'),seed(3,'Waterlogging','Low','Sample: Park Lane',1,3,'Fixed','Drainage department')];
+try{const s=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(s))data=s}catch(e){}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(data));return true}catch(e){return false}};
+let file=null,thumb='',pos='',sample=null,run=0;
+function show(v){for(const n of['report','dash']){$(n).hidden=n!==v;$('t-'+n).setAttribute('aria-selected',n===v)}if(v==='dash')render()}
+$('t-report').onclick=()=>show('report');$('t-dash').onclick=()=>show('dash');
+(async()=>{try{const s=window.claude&&await claude.use('sample');if(s&&(await s.limits()).images){sample=s;$('detect').hidden=!file}}catch(e){}})();
+$('photo').onchange=e=>{file=e.target.files[0]||null;thumb='';run++;$('preview').hidden=true;$('detect').hidden=true;$('msg').textContent='';if(!file)return;
+const url=URL.createObjectURL(file),im=new Image();
+im.onload=()=>{const k=Math.min(1,480/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);thumb=c.toDataURL('image/jpeg',.6);$('preview').src=thumb;$('preview').hidden=false;$('detect').hidden=!sample;if(!sample)$('msg').textContent='Automatic detection is not available here. Choose the type and severity yourself.';URL.revokeObjectURL(url)};
+im.onerror=()=>{$('msg').textContent='That file could not be opened. Try a JPG or PNG photo.'};im.src=url};
+$('detect').onclick=async()=>{const mine=++run;$('detect').disabled=true;$('msg').textContent='Analysing photo…';
+try{const types=[...$('type').options].map(o=>o.value);
+const r=await sample.json('Inspect this road photo. Reply with only JSON: {"damage":boolean,"type":one of '+JSON.stringify(types)+',"severity":"Low"|"Medium"|"High","reason":"one short sentence"}',{images:[file]});
+if(mine!==run)return;
+if(r.damage){if(types.includes(r.type))$('type').value=r.type;if(['Low','Medium','High'].includes(r.severity))$('sev').value=r.severity;$('msg').textContent='Detected: '+$('type').value+', '+$('sev').value+' severity. '+(r.reason||'')+' Check before submitting.'}
+else $('msg').textContent='No road damage found. '+(r.reason||'')}
+catch(e){$('msg').textContent='Detection did not work. Choose the type and severity yourself, or try again.'}
+finally{$('detect').disabled=false}};
+$('gps').onclick=()=>{const fail=()=>$('coords').textContent='GPS unavailable. Describe the location instead.';if(!navigator.geolocation)return fail();$('coords').textContent='Locating…';navigator.geolocation.getCurrentPosition(p=>{pos=p.coords.latitude.toFixed(5)+', '+p.coords.longitude.toFixed(5);$('coords').textContent=pos},fail,{timeout:10000})};
+$('save').onclick=()=>{const loc=$('loc').value.trim()||pos;if(!loc){$('msg').textContent='Add a location before submitting.';$('loc').focus();return}
+data.push({id:Date.now(),type:$('type').value,sev:$('sev').value,loc,pos,road:+$('road').value,notes:$('notes').value.trim(),img:thumb,time:Date.now(),status:'Reported',dept:'Unassigned'});
+const ok=store();run++;file=null;thumb=pos='';['photo','loc','notes'].forEach(i=>$(i).value='');$('coords').textContent=$('msg').textContent='';$('preview').hidden=$('detect').hidden=true;show('dash');if(!ok)alertBox('This report will be lost on reload because browser storage is full or blocked.')};
+function alertBox(t){$('list').prepend(el('p',t,'High'))}
+function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+const score=r=>({Low:1,Medium:2,High:3})[r.sev]*r.road+Math.floor((Date.now()-r.time)/(7*DAY));
+STATUS.forEach(s=>$('fStatus').add(new Option(s)));
+function pick(list,val,label,fn){const s=el('select');s.setAttribute('aria-label',label);list.forEach(o=>s.add(new Option(o)));s.value=val;s.onchange=()=>{fn(s.value);store();render()};return s}
+function render(){const open=data.filter(r=>r.status!=='Fixed');$('stats').replaceChildren(...[['Open',open.length],['High severity',open.filter(r=>r.sev==='High').length],['Fixed',data.length-open.length]].map(([n,v])=>{const d=el('div');d.append(el('b',v),el('span',n));return d}));
+const q=$('q').value.toLowerCase(),f=$('fStatus').value;
+const rows=data.filter(r=>(!f||r.status===f)&&(r.loc+' '+r.type).toLowerCase().includes(q)).sort((a,b)=>(a.status==='Fixed')-(b.status==='Fixed')||score(b)-score(a));
+$('list').replaceChildren(...rows.map(r=>{const c=el('article','','card'),row=el('div','','row');
+c.append(el('h3',r.type+' at '+r.loc),el('strong',r.sev+' severity, priority '+score(r),r.sev),el('div','Reported '+new Date(r.time).toLocaleDateString()+(r.pos?', GPS '+r.pos:''),'mute'));
+if(r.notes)c.append(el('div',r.notes));if(r.img){const i=el('img');i.src=r.img;i.alt='Reported damage';c.append(i)}
+row.append(pick(STATUS,r.status,'Status',v=>r.status=v),pick(DEPTS,r.dept,'Department',v=>r.dept=v));c.append(row);return c}));
+if(!rows.length)$('list').append(el('p','No reports match. Change the filter or submit a new report.'))}
+$('q').oninput=$('fStatus').onchange=render;
+show('report');
+</script>
+</body>
+</html>
